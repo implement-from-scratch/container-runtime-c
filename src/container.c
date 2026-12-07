@@ -57,10 +57,10 @@ static int pivot_root(const char *new_root, const char *put_old)
  * -O: the root filesystem is an overlay. rootfs is a list of read-only
  * layers ("top:...:bottom"); writes go to an upper layer on a tmpfs that is
  * mounted in this mount namespace only, so they vanish with the container.
- * Returns the overlay's mount point.
+ * Stores the overlay's mount point in root.
  */
 static void
-mount_overlay(const char *layers, const char *scratch, char *root, size_t len, int err_fd)
+mount_overlay(const char *lower, const char *scratch, char *root, size_t len, int err_fd)
 {
     if (mount("tmpfs", scratch, "tmpfs", 0, "mode=0755") != 0) {
         child_fail(err_fd, "mounting a tmpfs for the upper layer");
@@ -75,7 +75,7 @@ mount_overlay(const char *layers, const char *scratch, char *root, size_t len, i
     }
     char options[8192];
     int n = snprintf(
-        options, sizeof(options), "lowerdir=%s,upperdir=%s,workdir=%s", layers, upper, work);
+        options, sizeof(options), "lowerdir=%s,upperdir=%s,workdir=%s", lower, upper, work);
     if (n < 0 || (size_t)n >= sizeof(options)) {
         errno = ENAMETOOLONG;
         child_fail(err_fd, "overlay options");

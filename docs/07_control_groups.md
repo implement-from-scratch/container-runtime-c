@@ -130,7 +130,7 @@ int cgroup_create(cgroup_t *cg, const char *root, const char *name)
 
 Why the extra `minicontainer` level instead of putting `mc-1234` straight under the root? Because of a rule of cgroup v2: a cgroup other than the root may enable controllers for its children only if it has no processes of its own. Processes live in the leaves; the cgroups above them only divide resources.
 
-The root cgroup is exempt, so on a normal host `mc` could do without `minicontainer`. Grouping the containers still keeps them in one place, and it keeps `mc` from depending on that exemption. It matters in one place, the test suite: inside a Docker container, `/sys/fs/cgroup` is the Docker container's own cgroup, which is not the real root and already holds processes. [Testing](./08_testing.md) shows how the tests handle that.
+The root cgroup is exempt, so on a normal host `mc` could do without `minicontainer`. Grouping the containers still keeps them in one place, and it keeps `mc` from depending on that exemption. It matters in one place, the test suite: inside a Docker container, `/sys/fs/cgroup` is the Docker container's own cgroup, which is not the real root and already holds processes. [Testing](./13_testing.md) shows how the tests handle that.
 
 ## Removing a cgroup
 
@@ -138,4 +138,4 @@ The root cgroup is exempt, so on a normal host `mc` could do without `minicontai
     return rmdir(cg->path);
 ```
 
-`rmdir` removes a cgroup even though it seems to contain files, since they are not real files. It fails with `EBUSY` while a process is still in the cgroup, which is why `mc` removes it only after the container's first process has exited (see [Starting and Reporting](./07_starting_and_reporting.md)). The integration test ends by checking that no `mc-*` cgroups were left behind.
+`rmdir` removes a cgroup even though it seems to contain files, since they are not real files. It fails with `EBUSY` while a process is still in the cgroup, which is why `mc` removes it only after the container's first process has exited (see [Starting and Reporting](./12_starting_and_reporting.md)). The integration test ends by checking that no `mc-*` cgroups were left behind.

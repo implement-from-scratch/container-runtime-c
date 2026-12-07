@@ -66,23 +66,6 @@ if os.path.exists("/.dockerenv"):
 
 host_name = socket.gethostname()
 
-# Diagnostics, printed for the log: a running container's cgroup files.
-import time
-proc = subprocess.Popen(WRAPPER + [MC, "run", "-m", "32M", ROOTFS, "/bin/probe", "sleep", "3"],
-                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-time.sleep(1.5)
-for d in glob.glob("/sys/fs/cgroup/minicontainer/mc-*"):
-    for f in ("cgroup.procs", "memory.max", "memory.current", "pids.max"):
-        try:
-            print(f"diag {d}/{f}: {open(os.path.join(d, f)).read().split()}")
-        except OSError as e:
-            print(f"diag {d}/{f}: {e}")
-    for pid in open(os.path.join(d, "cgroup.procs")).read().split():
-        print(f"diag /proc/{pid}/cgroup: {open(f'/proc/{pid}/cgroup').read().strip()}")
-        print(f"diag /proc/{pid}/exe: {os.readlink(f'/proc/{pid}/exe')}")
-print("diag minicontainer controllers:",
-      open("/sys/fs/cgroup/minicontainer/cgroup.controllers").read().strip())
-proc.wait()
 
 rc, out, err = probe("hostname", opts=("-h", "box"))
 check("the container has its own host name",

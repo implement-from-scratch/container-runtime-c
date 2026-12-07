@@ -60,16 +60,26 @@ static int cmd_net(void)
     return 0;
 }
 
-/* Allocates and touches MiB by MiB, printing progress, until it has n. */
+/* Allocates and touches MiB by MiB, printing progress, until it has n.
+ * The blocks are kept in a global array and written through a volatile
+ * pointer: otherwise an optimizing compiler (clang does) may see that the
+ * memory is never read and remove the allocation altogether. */
+#define MAX_BLOCKS 4096
+static char *g_blocks[MAX_BLOCKS];
+
 static int cmd_alloc(int n)
 {
-    for (int i = 1; i <= n; i++) {
+    for (int i = 1; i <= n && i <= MAX_BLOCKS; i++) {
         char *p = malloc(1 << 20);
         if (p == NULL) {
             printf("malloc failed at %d MiB\n", i);
             return 1;
         }
-        memset(p, 1, 1 << 20); /* touch it, so it is really in memory */
+        g_blocks[i - 1] = p;
+        volatile char *v = p;
+        for (int off = 0; off < (1 << 20); off += 4096) {
+            v[off] = 1; /* one write per page puts the page in memory */
+        }
         if (i % 16 == 0) {
             printf("allocated %d MiB\n", i);
             fflush(stdout);

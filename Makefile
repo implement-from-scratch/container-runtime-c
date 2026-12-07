@@ -66,7 +66,7 @@ test-one: $(BUILD_DIR)/test_$(T)
 # inside the container, where their runtime would have nothing to report to).
 ROOTFS := $(BUILD_DIR)/rootfs
 $(ROOTFS)/bin/probe: tests/probe/probe.c
-	@mkdir -p $(ROOTFS)/bin $(ROOTFS)/proc $(ROOTFS)/tmp $(ROOTFS)/etc
+	@mkdir -p $(ROOTFS)/bin $(ROOTFS)/dev $(ROOTFS)/proc $(ROOTFS)/tmp $(ROOTFS)/etc
 	echo "minicontainer test root filesystem" > $(ROOTFS)/etc/release
 	$(CC) -static -O2 -Wall -Wextra -Werror -o $@ $<
 
@@ -86,7 +86,7 @@ format-check:
 
 lint:
 	cppcheck --enable=warning,performance,portability --error-exitcode=1 --inline-suppr \
-		--suppress=missingIncludeSystem -D_GNU_SOURCE -Iinclude src tests
+		--suppress=missingIncludeSystem -D_GNU_SOURCE -D__x86_64__ -Iinclude src tests
 
 # Code quoted in docs/ must match the source (see the script for the rules).
 docs-check:

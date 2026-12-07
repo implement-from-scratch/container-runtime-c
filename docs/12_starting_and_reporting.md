@@ -6,8 +6,8 @@ The earlier chapters each covered one piece. This one follows `container_run` fr
 
 The parent and the child need to talk twice:
 
-1. The parent tells the child to go on, once the child is in its cgroup (the *go* pipe, [Namespaces and clone](./02_namespaces_and_clone.md)).
-2. The child tells the parent whether the setup worked: the host name, the root filesystem, loopback, and finally the `exec`.
+1. The parent tells the child to go on, once it has set the child up from outside: the user ID map, the cgroup, the veth pair (the *go* pipe, [Namespaces and clone](./02_namespaces_and_clone.md)).
+2. The child tells the parent whether its own setup worked: the host name, the root filesystem, `/proc` and `/dev`, the network, dropping privileges, and finally the `exec`.
 
 The second is harder than it looks. If the setup succeeds, the child has become the command, and the command knows nothing about `mc`; it cannot report success. The trick is a pipe whose write end is *close-on-exec*:
 
@@ -69,31 +69,54 @@ mc: cannot start the container: /bin/nonexistent: No such file or directory
 mc (parent)                                child (new namespaces)
 -----------                                ----------------------
 cgroup_create, set_limits
+mkdtemp (-O)
 pipe2 x 2, mmap the child's stack
 clone  ----------------------------------> starts in child_main
 close go[0], errp[1]                       close go[1]
-cgroup_add_process(child)                  read(go)  ... blocked
+map_ids (-U)                               read(go)  ... blocked
+cgroup_add_process(child)
+connect_to_bridge (-i)
 write(go, "g")  -------------------------> read returns
 read(errp)  ... blocked                    sethostname
-                                           mount private, bind, pivot_root
-                                           mount /proc, lo up
+                                           mounts private; overlay (-O) or
+                                             bind mount; pivot_root
+                                           /proc, /dev, masks; unmount old root
+                                           lo up; eth0 (-i)
+                                           drop capabilities; seccomp
                                            execvp  (errp[1] closes)
 read returns 0  <-------------------------
 waitpid  ... blocked                       the command runs
                                            the command exits
 waitpid returns
 read memory.events, memory.peak
-cgroup_destroy
+rmdir the scratch directory, cgroup_destroy
 ```
 
-If anything on the parent's side fails after the `clone`, the child is waiting on the go pipe, so the parent can simply kill it:
+The ID map comes first, since the child can do nothing in its user namespace until it exists. Each step is skipped when its option is not given:
 
 ```c
-    if (cgroup_add_process(&cg, pid) != 0) {
+    /* Set the child up from outside while it waits, then let it go on. */
+    int status = 0;
+    int setup = 0;
+    if (cfg->user_namespace) {
+        setup = map_ids(pid, result->error, sizeof(result->error));
+    }
+    if (setup == 0 && use_cgroup && cgroup_add_process(&cg, pid) != 0) {
         snprintf(result->error,
                  sizeof(result->error),
                  "adding the container to its cgroup: %s",
                  strerror(errno));
+        setup = -1;
+    }
+    if (setup == 0 && cfg->address) {
+        setup = connect_to_bridge(pid, result->error, sizeof(result->error));
+    }
+```
+
+If one of them fails, the child is still waiting on the go pipe and has run nothing, so the parent can simply kill it:
+
+```c
+    if (setup != 0) {
         kill(pid, SIGKILL);
         waitpid(pid, &status, 0);
 ```
@@ -109,11 +132,18 @@ If anything on the parent's side fails after the `clone`, the child is waiting o
 
 ```c
     /* When PID 1 of a PID namespace exits, the kernel kills everything
-     * else in it, so the cgroup is empty and can be removed. */
-    cgroup_destroy(&cg);
+     * else in it, so the cgroup is empty and can be removed. The tmpfs of
+     * -O was mounted in the container's mount namespace, which is gone, so
+     * the scratch directory is empty again. */
+    if (cfg->overlay) {
+        rmdir(scratch);
+    }
+    if (use_cgroup) {
+        cgroup_destroy(&cg);
+    }
 ```
 
-The namespaces need no cleanup. A namespace exists as long as something uses it: a process in it, an open file under `/proc/PID/ns`, or a bind mount of one. When the last process in them exits, they are gone, and with the mount namespace go the bind mount and `/proc` mount made inside it.
+The namespaces need no cleanup. A namespace exists as long as something uses it: a process in it, an open file under `/proc/PID/ns`, or a bind mount of one. When the last process in them exits, they are gone, and with them everything made inside: the mounts of the mount namespace (the bind mounts, `/proc`, `/dev`, the overlay and its tmpfs) and the interfaces of the network namespace (`eth0`, and with it the host's end of the veth pair).
 
 ## Reporting
 

@@ -9,13 +9,17 @@
 static void usage(const char *prog)
 {
     fprintf(stderr,
-            "Usage: %s run [-h HOSTNAME] [-m MEMORY] [-p PIDS] [-c CPU%%] [-n] ROOTFS COMMAND "
+            "Usage: %s run [-h HOSTNAME] [-m MEMORY] [-p PIDS] [-c CPU%%] [-n | -i ADDR] [-O] [-U] "
+            "ROOTFS COMMAND "
             "[ARGS...]\n"
             "  -h  host name inside the container (default \"container\")\n"
             "  -m  memory limit, such as 64M (no swap)\n"
             "  -p  maximum number of processes\n"
             "  -c  CPU limit in percent of one CPU\n"
-            "  -n  share the host's network instead of a private, empty one\n",
+            "  -n  share the host's network instead of a private, empty one\n"
+            "  -i  connect to the mc0 bridge with this address (10.88.x.y)\n"
+            "  -O  treat ROOTFS as read-only layers (top:...:bottom); discard writes\n"
+            "  -U  run in a user namespace: no root needed, no cgroup limits\n",
             prog);
 }
 

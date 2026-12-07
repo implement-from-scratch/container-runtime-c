@@ -63,6 +63,22 @@ int main(void)
     CHECK(parse(&cfg, no_command) == -1 && parse(&cfg, not_run) == -1);
     CHECK(parse(&cfg, bad_mem) == -1 && parse(&cfg, bad_cpu) == -1);
 
+    char *isolation[] = {"mc", "run", "-i", "10.88.3.7", "-O", "-U", "/a:/b", "/bin/sh", NULL};
+    CHECK(parse(&cfg, isolation) == 0);
+    CHECK(strcmp(cfg.address, "10.88.3.7") == 0 && cfg.overlay && cfg.user_namespace);
+    CHECK(strcmp(cfg.rootfs, "/a:/b") == 0);
+
+    /* Addresses: inside 10.88.0.0/16, not the network, bridge, or broadcast. */
+    CHECK(bridge_address_ok(0x0a580002) && bridge_address_ok(0x0a58fffe));
+    CHECK(!bridge_address_ok(0x0a580000) && !bridge_address_ok(0x0a580001));
+    CHECK(!bridge_address_ok(0x0a58ffff) && !bridge_address_ok(0x0a590002));
+    char *bridge[] = {"mc", "run", "-i", "10.88.0.1", "/root", "/bin/sh", NULL};
+    char *outside[] = {"mc", "run", "-i", "192.168.1.2", "/root", "/bin/sh", NULL};
+    char *garbage[] = {"mc", "run", "-i", "10.88.0", "/root", "/bin/sh", NULL};
+    char *both[] = {"mc", "run", "-n", "-i", "10.88.0.2", "/root", "/bin/sh", NULL};
+    CHECK(parse(&cfg, bridge) == -1 && parse(&cfg, outside) == -1);
+    CHECK(parse(&cfg, garbage) == -1 && parse(&cfg, both) == -1);
+
     printf("config tests passed\n");
     return 0;
 }

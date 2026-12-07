@@ -30,8 +30,10 @@ The goal of this chapter is that the command in the container sees that director
  *   1. Mark every mount private, so nothing below propagates back to the
  *      host (systemd makes / shared by default).
  *   2. Bind-mount rootfs onto itself: pivot_root needs a mount point.
+ *      (With -O, the overlay is already one.)
  *   3. pivot_root: rootfs becomes /, the old root moves to /.old_root.
- *   4. Unmount the old root and remove its mount point: from now on the
+ *   4. Mount /proc and /dev, taking device nodes from the old root.
+ *   5. Unmount the old root and remove its mount point: from now on the
  *      host's files are unreachable.
  */
 ```
@@ -51,22 +53,28 @@ A new mount namespace starts with a copy of its parent's mount table. Mounts hav
 ### 2. Bind-mount the root filesystem onto itself
 
 ```c
-    if (mount(rootfs, rootfs, NULL, MS_BIND | MS_REC, NULL) != 0) {
-        child_fail(err_fd, "bind-mounting the root filesystem");
+    char root[4096];
+    if (cfg->overlay) {
+        mount_overlay(cfg->rootfs, scratch, root, sizeof(root), err_fd);
+    } else {
+        snprintf(root, sizeof(root), "%s", cfg->rootfs);
+        if (mount(root, root, NULL, MS_BIND | MS_REC, NULL) != 0) {
+            child_fail(err_fd, "bind-mounting the root filesystem");
+        }
     }
 ```
 
-`pivot_root` requires `new_root` to be a mount point, and `build/rootfs` is just a directory on the same filesystem as everything else. A bind mount of a directory onto itself makes it a mount point without changing what is in it. This is also the first step to fail when the root filesystem does not exist, so the integration test checks that `mc run /nonexistent-rootfs ...` reports "bind-mounting".
+`pivot_root` requires `new_root` to be a mount point, and `build/rootfs` is just a directory on the same filesystem as everything else. A bind mount of a directory onto itself makes it a mount point without changing what is in it. This is also the first step to fail when the root filesystem does not exist, so the integration test checks that `mc run /nonexistent-rootfs ...` reports "bind-mounting". With `-O` the root is an overlay mount instead, which is a mount point already; [the next chapter](./04_layers_and_overlayfs.md) covers it.
 
 ### 3. pivot_root
 
 ```c
-    char old_root[4096];
-    snprintf(old_root, sizeof(old_root), "%s/.old_root", rootfs);
+    char old_root[4200];
+    snprintf(old_root, sizeof(old_root), "%s/.old_root", root);
     if (mkdir(old_root, 0700) != 0 && errno != EEXIST) {
         child_fail(err_fd, "creating .old_root");
     }
-    if (pivot_root(rootfs, old_root) != 0) {
+    if (pivot_root(root, old_root) != 0) {
         child_fail(err_fd, "pivot_root");
     }
     if (chdir("/") != 0) {
@@ -95,18 +103,7 @@ before                                 after pivot_root
 /home/.../build/rootfs  (bind mount)   /.old_root/...
 ```
 
-### 4. Unmount the old root
-
-```c
-    if (umount2("/.old_root", MNT_DETACH) != 0) {
-        child_fail(err_fd, "unmounting the old root");
-    }
-    rmdir("/.old_root");
-```
-
-`MNT_DETACH` (a lazy unmount) removes the mount from the namespace at once even though it is busy: the host's root has other mounts below it, and this process may still have open files from it. The mount is really released once nothing uses it. Since the mounts are private, this unmount does not touch the host.
-
-## /proc
+### 4. /proc and /dev
 
 ```c
     /* A fresh /proc shows this PID namespace's processes only. */
@@ -123,21 +120,20 @@ $ mc run rootfs /bin/probe ls /proc
 ...
 kcore
 ...
-sysrq-trigger
-...
 self
 thread-self
 1
 ```
 
-## What a real runtime does as well
+`/proc` is mounted while the old root is still reachable, for two reasons. The device nodes for `/dev` are bind-mounted from the host's `/dev`, under `/.old_root`. And in a user namespace, the kernel allows a new proc mount only if the namespace can already see a complete one, which here is the host's, under `/.old_root/proc` ([Rootless Containers](./11_rootless_containers.md)). [Devices and /proc](./09_devices_and_proc.md) covers `mount_proc_and_dev`.
 
-The same listing shows why `mc` is not a security boundary. `/proc/kcore` (the host's physical memory) and `/proc/sysrq-trigger` (which can reboot the host) are right there, and the command runs as the host's real root with every capability. Runtimes such as runc also:
+### 5. Unmount the old root
 
-- mount a small tmpfs on `/dev` with only harmless devices (`null`, `zero`, `random`, `urandom`, `tty`), and mount `/sys` read-only;
-- hide dangerous `/proc` files by bind-mounting `/dev/null` over them, and make `/proc/sys` read-only;
-- drop most capabilities, so root in the container cannot load kernel modules or change the clock;
-- install a seccomp filter that blocks rarely needed system calls;
-- often run in a user namespace, so root in the container is an unprivileged user on the host.
+```c
+    if (umount2("/.old_root", MNT_DETACH) != 0) {
+        child_fail(err_fd, "unmounting the old root");
+    }
+    rmdir("/.old_root");
+```
 
-Each is a few more system calls in the child before the `exec`, and none changes the structure built here.
+`MNT_DETACH` (a lazy unmount) removes the mount from the namespace at once even though it is busy: the host's root has other mounts below it, and this process may still have open files from it. The mount is really released once nothing uses it. Since the mounts are private, this unmount does not touch the host. The bind mounts of the device nodes stay: a bind mount is a mount of its own, not a view through the old root.

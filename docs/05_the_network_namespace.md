@@ -37,14 +37,16 @@ lo up
 
 ## Reaching the outside
 
-With only loopback, a container can talk to itself and nothing else. Docker's default network adds:
+With only loopback, a container can talk to itself and nothing else. Docker's default network connects each container to a bridge on the host with a virtual cable, a *veth pair*. `mc -i ADDR` does the same, and [the next chapter](./06_a_bridge_and_a_veth_pair.md) shows how:
 
-1. A *veth pair*: two virtual interfaces joined like the ends of a cable. One end is moved into the container's namespace (`ip link set veth1 netns PID`) and renamed `eth0`; the other stays on the host.
-2. A *bridge* on the host (`docker0`) that the host ends of all containers are attached to, like a switch.
-3. An address for `eth0` and a default route through the bridge.
-4. NAT rules on the host, so the containers' private addresses can reach the Internet, and port forwarding for `-p 8080:80`.
-
-That is all done from the host, after the namespace exists, usually through netlink sockets. It is a guide's worth of work by itself; `mc` offers the other common choice instead.
+```c
+    if (!cfg->share_network) {
+        bring_up_loopback(a->error_fd);
+        if (cfg->address) {
+            configure_eth0(cfg->address, a->error_fd);
+        }
+    }
+```
 
 ## Sharing the host's network
 

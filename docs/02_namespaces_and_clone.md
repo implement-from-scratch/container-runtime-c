@@ -1,6 +1,6 @@
 # Namespaces and clone
 
-A namespace wraps one kind of global resource so that the processes inside it get their own instance. Linux has eight kinds. `mc` uses five:
+A namespace wraps one kind of global resource so that the processes inside it get their own instance. Linux has eight kinds. `mc` uses five, and a sixth with `-U`:
 
 | Flag | Namespace | What the container gets |
 |------|-----------|-------------------------|
@@ -9,8 +9,9 @@ A namespace wraps one kind of global resource so that the processes inside it ge
 | `CLONE_NEWNS` | Mount | Its own mount table |
 | `CLONE_NEWIPC` | IPC | Its own System V IPC objects and POSIX message queues |
 | `CLONE_NEWNET` | Network | Its own interfaces, routes, firewall rules, and ports |
+| `CLONE_NEWUSER` | User | Its own user and group IDs: root inside, an ordinary user outside (`-U`) |
 
-The other three are user namespaces (user and group IDs), cgroup namespaces (what the process sees of the cgroup tree), and time namespaces (the boot and monotonic clocks). `CLONE_NEWNS` has an odd name because the mount namespace was the first one, added in 2002, when nobody expected more.
+The other two are cgroup namespaces (what the process sees of the cgroup tree), and time namespaces (the boot and monotonic clocks). `CLONE_NEWNS` has an odd name because the mount namespace was the first one, added in 2002, when nobody expected more.
 
 Every process belongs to one namespace of each kind; `ls -l /proc/self/ns` shows which. There are three ways to get new ones: `clone()` creates a child in new namespaces, `unshare()` moves the calling process into new ones, and `setns()` joins an existing one. `mc` uses `clone()`.
 
@@ -22,6 +23,9 @@ Every process belongs to one namespace of each kind; `ls -l /proc/self/ns` shows
     int flags = CLONE_NEWUTS | CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWIPC | SIGCHLD;
     if (!cfg->share_network) {
         flags |= CLONE_NEWNET;
+    }
+    if (cfg->user_namespace) {
+        flags |= CLONE_NEWUSER; /* created first, so it owns the others */
     }
     pid_t pid = clone(child_main, stack + CHILD_STACK, flags, &args);
 ```
@@ -46,9 +50,10 @@ The child's argument is a pointer to a struct on the parent's stack. That is saf
  * child sees this as it was at the moment of the clone. */
 typedef struct {
     const config_t *cfg;
-    int go_fd;       /* read end: the parent writes one byte when ready */
-    int go_write_fd; /* the parent's end, which the child must close */
-    int error_fd;    /* write end: a message if setup fails (close-on-exec) */
+    int go_fd;           /* read end: the parent writes one byte when ready */
+    int go_write_fd;     /* the parent's end, which the child must close */
+    int error_fd;        /* write end: a message if setup fails (close-on-exec) */
+    const char *scratch; /* -O: an empty directory for the upper layer */
 } child_args_t;
 ```
 

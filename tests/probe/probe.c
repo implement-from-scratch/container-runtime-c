@@ -132,7 +132,8 @@ int main(int argc, char *argv[])
 {
     if (argc < 2) {
         fprintf(stderr,
-                "probe hostname|pid|uid|ls DIR|net|alloc MIB|forks N|spin SECONDS|exit N\n");
+                "probe hostname|pid|uid|ls DIR|net|alloc MIB|forks N|spin SECONDS|sleep "
+                "SECONDS|exit N\n");
         return 2;
     }
     const char *cmd = argv[1];
@@ -152,6 +153,8 @@ int main(int argc, char *argv[])
         return cmd_alloc(atoi(argv[2]));
     } else if (strcmp(cmd, "forks") == 0 && argc > 2) {
         return cmd_forks(atoi(argv[2]));
+    } else if (strcmp(cmd, "sleep") == 0 && argc > 2) {
+        sleep((unsigned)atoi(argv[2]));
     } else if (strcmp(cmd, "spin") == 0 && argc > 2) {
         return cmd_spin(atoi(argv[2]));
     } else if (strcmp(cmd, "exit") == 0 && argc > 2) {

@@ -52,7 +52,7 @@ static int cmd_net(void)
         }
         struct ifreq ifr;
         memset(&ifr, 0, sizeof(ifr));
-        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
+        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%.15s", name); /* IFNAMSIZ - 1 */
         int up = s >= 0 && ioctl(s, SIOCGIFFLAGS, &ifr) == 0 && (ifr.ifr_flags & IFF_UP);
         printf("%s %s\n", name, up ? "up" : "down");
     }

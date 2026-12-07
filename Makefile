@@ -66,7 +66,7 @@ test-one: $(BUILD_DIR)/test_$(T)
 # inside the container, where their runtime would have nothing to report to).
 ROOTFS := $(BUILD_DIR)/rootfs
 $(ROOTFS)/bin/probe: tests/probe/probe.c
-	@mkdir -p $(ROOTFS)/bin $(ROOTFS)/proc $(ROOTFS)/tmp $(ROOTFS)/etc
+	@mkdir -p $(ROOTFS)/bin $(ROOTFS)/dev $(ROOTFS)/proc $(ROOTFS)/tmp $(ROOTFS)/etc
 	echo "minicontainer test root filesystem" > $(ROOTFS)/etc/release
 	$(CC) -static -O2 -Wall -Wextra -Werror -o $@ $<
 

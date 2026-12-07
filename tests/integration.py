@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 
 MC, ROOTFS = sys.argv[1], sys.argv[2]
 WRAPPER = sys.argv[3:]
@@ -36,6 +37,7 @@ def mc(*args, user=None):
         os.chmod(copy, 0o755)
 
         def drop():
+            os.setgroups([])
             os.setgid(65534)
             os.setuid(65534)
         p = subprocess.run([copy, "run", *args], capture_output=True, text=True, timeout=120,
@@ -77,7 +79,7 @@ check("the command is PID 1 of a new PID namespace", out.strip() == "pid 1 ppid 
 
 rc, out, _ = probe("ls", "/")
 check("/ is the root filesystem, not the host's",
-      sorted(out.split()) == ["bin", "etc", "proc", "tmp"], out)
+      sorted(out.split()) == ["bin", "dev", "etc", "proc", "tmp"], out)
 
 rc, out, _ = probe("ls", "/proc")
 pids = sorted(e for e in out.split() if e.isdigit())
@@ -124,6 +126,123 @@ check("cpu.max limits CPU time",
       free_cpu > 0.5 and limited_cpu < free_cpu * 0.6,
       f"free {free_cpu}, limited {limited_cpu}\n{err}")
 
+# Hardening: devices, /proc, capabilities, seccomp.
+
+rc, out, _ = probe("ls", "/dev")
+check("/dev holds only the harmless devices",
+      sorted(out.split()) == ["full", "null", "random", "tty", "urandom", "zero"], out)
+
+rc, out, _ = probe("cat", "/proc/kcore")
+check("/proc/kcore is masked", out.strip() == "(empty)", out[:200])
+
+rc, out, _ = probe("write", "/proc/sys/kernel/hostname", "other")
+check("/proc/sys is read-only", "Read-only file system" in out, out)
+
+rc, out, _ = probe("status", "CapEff")
+check("the command keeps only Docker's default capabilities",
+      out.strip() == "CapEff 00000000a80425fb", out)
+
+rc, out, _ = probe("status", "Seccomp")
+check("a seccomp filter is installed", out.strip() == "Seccomp 2", out)
+
+rc, out, _ = probe("try", "mount")
+check("mount is refused", out.strip() == "mount: Operation not permitted", out)
+
+rc, out, _ = probe("try", "sethostname")
+check("without CAP_SYS_ADMIN, the host name cannot be changed",
+      out.strip() == "sethostname: Operation not permitted", out)
+
+rc, out, _ = probe("try", "keyctl")
+check("keyctl, which needs no capability, is refused by seccomp",
+      out.strip() == "keyctl: Operation not permitted", out)
+
+# Overlay: read-only layers, writes discarded.
+
+release = open(os.path.join(ROOTFS, "etc/release")).read()
+rc, out, _ = probe("write", "/etc/release", "changed", opts=("-O",))
+check("with -O the container can write to its root filesystem", out.strip() == "wrote /etc/release", out)
+check("the write did not reach the layer", open(os.path.join(ROOTFS, "etc/release")).read() == release)
+rc, out, _ = probe("cat", "/etc/release", opts=("-O",))
+check("a new container starts from the layers again", out == release, out)
+
+LAYER = "/tmp/mc-test-layer"
+shutil.rmtree(LAYER, ignore_errors=True)
+os.makedirs(LAYER + "/etc")
+with open(LAYER + "/etc/extra", "w") as f:
+    f.write("from the upper layer\n")
+rc, out, err = mc("-O", LAYER + ":" + os.path.abspath(ROOTFS), "/bin/probe", "ls", "/etc")
+check("layers are merged, top first", sorted(out.split()) == ["extra", "release"], out + err)
+shutil.rmtree(LAYER)
+check("the overlay's scratch directories were removed",
+      [d for d in glob.glob("/tmp/mc-*") if re.fullmatch(r"/tmp/mc-[A-Za-z0-9]{6}", d)] == [],
+      str(glob.glob("/tmp/mc-*")))
+
+# A veth pair to the mc0 bridge.
+
+server = socket.socket()
+server.bind(("0.0.0.0", 0))
+server.listen(1)
+server.settimeout(30)
+port = server.getsockname()[1]
+received = []
+
+
+def accept():
+    try:
+        conn, peer = server.accept()
+        received.append((peer[0], conn.makefile().readline()))
+        conn.close()
+    except OSError as e:
+        received.append(("error", str(e)))
+
+
+t = threading.Thread(target=accept)
+t.start()
+rc, out, err = probe("connect", "10.88.0.1", str(port), opts=("-i", "10.88.0.2"))
+t.join()
+server.close()
+check("with -i the container reaches the host through the bridge",
+      out.strip() == "sent" and received == [("10.88.0.2", "hello from the container\n")],
+      out + err + str(received))
+
+rc, out, _ = probe("net", opts=("-i", "10.88.0.3"))
+check("with -i the container has lo and eth0, both up",
+      sorted(out.splitlines()) == ["eth0 up", "lo up"], out)
+check("the host's end of each veth pair is gone", glob.glob("/sys/class/net/mcv*") == [],
+      str(glob.glob("/sys/class/net/mcv*")))
+
+rc, out, err = probe("pid", opts=("-i", "10.88.0.1"))
+check("the bridge's own address is refused", rc == 125 and "bad address" in err, err)
+
+# Rootless: a user namespace, started by nobody.
+
+AA = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+aa_before = open(AA).read().strip() if os.path.exists(AA) else None
+if aa_before is not None:
+    # Ubuntu 24.04 lets unprivileged users create user namespaces only
+    # under an AppArmor profile that allows it.
+    with open(AA, "w") as f:
+        f.write("0")
+ROOTLESS_FS = "/tmp/mc-rootless-rootfs"
+shutil.rmtree(ROOTLESS_FS, ignore_errors=True)
+shutil.copytree(ROOTFS, ROOTLESS_FS, symlinks=True)
+subprocess.run(["chown", "-R", "65534:65534", ROOTLESS_FS], check=True)
+try:
+    rc, out, err = mc("-U", ROOTLESS_FS, "/bin/probe", "uid", user="nobody")
+    check("with -U an unprivileged user starts a container, as root inside it",
+          rc == 0 and out.strip() == "uid 0", out + err)
+    rc, out, err = mc("-U", ROOTLESS_FS, "/bin/probe", "cat", "/proc/self/uid_map", user="nobody")
+    check("root in the container is nobody on the host", out.split() == ["0", "65534", "1"], out + err)
+    rc, out, err = mc("-U", "-h", "box", ROOTLESS_FS, "/bin/probe", "hostname", user="nobody")
+    check("a rootless container has its own namespaces", out.strip() == "box", out + err)
+    rc, out, err = mc("-U", "-m", "32M", ROOTLESS_FS, "/bin/probe", "pid", user="nobody")
+    check("a rootless container cannot have cgroup limits", rc == 125 and "need root" in err, err)
+finally:
+    shutil.rmtree(ROOTLESS_FS)
+    if aa_before is not None:
+        with open(AA, "w") as f:
+            f.write(aa_before)
+
 rc, out, err = mc(ROOTFS, "/bin/nonexistent")
 check("a command that cannot run is reported",
       rc == 125 and "/bin/nonexistent: No such file or directory" in err, err)
@@ -143,7 +262,11 @@ print("--- sample session ---")
 for opts, args in [(("-h", "box"), ("hostname",)), ((), ("pid",)), ((), ("ls", "/")),
                    ((), ("ls", "/proc")), ((), ("net",)), (("-m", "32M"), ("alloc", "200")),
                    (("-m", "64M"), ("alloc", "16")), (("-p", "10"), ("forks", "50")),
-                   ((), ("spin", "2")), (("-c", "20"), ("spin", "2"))]:
+                   ((), ("spin", "2")), (("-c", "20"), ("spin", "2")),
+                   ((), ("ls", "/dev")), ((), ("status", "CapEff")), ((), ("try", "mount")),
+                   ((), ("try", "keyctl")), ((), ("write", "/proc/sys/kernel/hostname", "x")),
+                   (("-O",), ("write", "/etc/release", "changed")), ((), ("cat", "/etc/release")),
+                   (("-i", "10.88.0.2"), ("net",))]:
     rc, out, err = probe(*args, opts=opts)
     print("$ mc run " + " ".join(opts + ("rootfs", "/bin/probe") + args))
     print(out + err + f"(exit status {rc})")

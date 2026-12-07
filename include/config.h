@@ -14,8 +14,22 @@ typedef struct {
     uint64_t pids_max;       /* processes and threads; 0 = no limit */
     unsigned cpu_percent;    /* share of one CPU, 1-100 per CPU; 0 = no limit */
     bool share_network;      /* keep the host's network instead of a private one */
+    const char *address;     /* -i: the container's IPv4 address on the mc0 bridge */
+    bool overlay;            /* -O: rootfs is read-only layers; writes go to a tmpfs */
+    bool user_namespace;     /* -U: root in the container is the caller on the host */
     const char *cgroup_root; /* where cgroup v2 is mounted (tests point it elsewhere) */
 } config_t;
+
+/* Containers started with -i share one bridge, mc0, on 10.88.0.0/16. The
+ * bridge (the host's side) is 10.88.0.1. */
+#define BRIDGE_NAME "mc0"
+#define BRIDGE_NETWORK 0x0a580000u /* 10.88.0.0 */
+#define BRIDGE_ADDRESS 0x0a580001u /* 10.88.0.1 */
+#define BRIDGE_PREFIX 16
+
+/* Whether a host-order address may be given to a container: inside
+ * 10.88.0.0/16, and not the network, the bridge, or the broadcast address. */
+int bridge_address_ok(uint32_t addr);
 
 /* Parses "64M", "1G", "4096" (bytes; K, M, G are powers of 1024). Returns 0
  * or -1. */

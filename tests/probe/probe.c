@@ -1,6 +1,7 @@
 /* probe: the program the tests run inside a container. It is linked
  * statically, so the root filesystem needs nothing but this file. Each
  * command prints one fact about the world it can see. */
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <net/if.h>
@@ -8,7 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -138,12 +141,112 @@ static int cmd_spin(int seconds)
     return 0;
 }
 
+/* Prints the line of /proc/self/status that starts with key. */
+static int cmd_status(const char *key)
+{
+    FILE *f = fopen("/proc/self/status", "r");
+    if (f == NULL) {
+        printf("no /proc/self/status\n");
+        return 1;
+    }
+    char line[256];
+    size_t klen = strlen(key);
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, key, klen) == 0 && line[klen] == ':') {
+            char *v = line + klen + 1;
+            while (*v == ' ' || *v == '\t') {
+                v++;
+            }
+            printf("%s %s", key, v);
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+/* Prints a file, or why it could not be read. */
+static int cmd_cat(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        printf("cannot open %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    char buf[512];
+    size_t n;
+    size_t total = 0;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        fwrite(buf, 1, n, stdout);
+        total += n;
+    }
+    fclose(f);
+    if (total == 0) {
+        printf("(empty)\n");
+    }
+    return 0;
+}
+
+/* Writes text to a file and reports whether it could. */
+static int cmd_write(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        printf("cannot write %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    fprintf(f, "%s\n", text);
+    fclose(f);
+    printf("wrote %s\n", path);
+    return 0;
+}
+
+/* Tries things a hardened container must not be able to do. */
+static int cmd_try(const char *what)
+{
+    long r;
+    if (strcmp(what, "mount") == 0) {
+        r = mount("tmpfs", "/tmp", "tmpfs", 0, NULL);
+    } else if (strcmp(what, "keyctl") == 0) {
+        /* KEYCTL_GET_KEYRING_ID of the session keyring: harmless, and
+         * allowed without any capability, so only seccomp stops it. */
+        r = syscall(SYS_keyctl, 0, -3, 0);
+    } else if (strcmp(what, "sethostname") == 0) {
+        r = sethostname("other", 5);
+    } else {
+        printf("unknown\n");
+        return 2;
+    }
+    printf("%s: %s\n", what, r < 0 ? strerror(errno) : "allowed");
+    return 0;
+}
+
+/* Connects to a TCP server and sends one line. */
+static int cmd_connect(const char *ip, int port)
+{
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons((unsigned short)port)};
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
+        printf("bad address\n");
+        return 1;
+    }
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0 || connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        printf("connect: %s\n", strerror(errno));
+        return 1;
+    }
+    const char msg[] = "hello from the container\n";
+    ssize_t n = write(s, msg, sizeof(msg) - 1);
+    close(s);
+    printf(n == (ssize_t)sizeof(msg) - 1 ? "sent\n" : "short write\n");
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     if (argc < 2) {
         fprintf(stderr,
                 "probe hostname|pid|uid|ls DIR|net|alloc MIB|forks N|spin SECONDS|sleep "
-                "SECONDS|exit N\n");
+                "SECONDS|exit N|status KEY|cat FILE|write FILE TEXT|try mount|keyctl|sethostname|"
+                "connect IP PORT\n");
         return 2;
     }
     const char *cmd = argv[1];
@@ -167,6 +270,16 @@ int main(int argc, char *argv[])
         sleep((unsigned)atoi(argv[2]));
     } else if (strcmp(cmd, "spin") == 0 && argc > 2) {
         return cmd_spin(atoi(argv[2]));
+    } else if (strcmp(cmd, "status") == 0 && argc > 2) {
+        return cmd_status(argv[2]);
+    } else if (strcmp(cmd, "cat") == 0 && argc > 2) {
+        return cmd_cat(argv[2]);
+    } else if (strcmp(cmd, "write") == 0 && argc > 3) {
+        return cmd_write(argv[2], argv[3]);
+    } else if (strcmp(cmd, "try") == 0 && argc > 2) {
+        return cmd_try(argv[2]);
+    } else if (strcmp(cmd, "connect") == 0 && argc > 3) {
+        return cmd_connect(argv[2], atoi(argv[3]));
     } else if (strcmp(cmd, "exit") == 0 && argc > 2) {
         return atoi(argv[2]);
     } else {

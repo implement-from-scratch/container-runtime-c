@@ -83,6 +83,10 @@ rc, out, _ = probe("ls", "/proc")
 pids = sorted(e for e in out.split() if e.isdigit())
 check("/proc shows only the container's processes", pids == ["1"], out[:400])
 
+rc, out, _ = probe("ls", "/proc/self/fd")
+check("the command inherits no file descriptors but 0, 1, and 2",
+      sorted(out.split()) == ["0", "1", "2", "3"], out)  # 3 is the probe's opendir
+
 rc, out, _ = probe("net")
 check("a private network namespace has only loopback, and it is up",
       out.splitlines() == ["lo up"], out)

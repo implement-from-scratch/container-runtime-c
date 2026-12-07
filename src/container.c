@@ -25,8 +25,9 @@
  * child sees this as it was at the moment of the clone. */
 typedef struct {
     const config_t *cfg;
-    int go_fd;    /* read end: the parent writes one byte when ready */
-    int error_fd; /* write end: a message if setup fails (close-on-exec) */
+    int go_fd;       /* read end: the parent writes one byte when ready */
+    int go_write_fd; /* the parent's end, which the child must close */
+    int error_fd;    /* write end: a message if setup fails (close-on-exec) */
 } child_args_t;
 
 /* Reports a setup failure to the parent and exits. The message includes
@@ -117,6 +118,7 @@ static int child_main(void *arg)
     /* Wait until the parent has put us in the cgroup: the limits must
      * apply before the command starts, not some time after. */
     char go;
+    close(a->go_write_fd); /* else the read below could never see EOF */
     if (read(a->go_fd, &go, 1) != 1) {
         child_fail(a->error_fd, "waiting for the parent");
     }
@@ -192,12 +194,12 @@ int container_run(const config_t *cfg, container_result_t *result)
 
     int go[2];
     int errp[2];
-    if (pipe(go) != 0 || pipe2(errp, O_CLOEXEC) != 0) {
+    if (pipe2(go, O_CLOEXEC) != 0 || pipe2(errp, O_CLOEXEC) != 0) {
         snprintf(result->error, sizeof(result->error), "pipe: %s", strerror(errno));
         cgroup_destroy(&cg);
         return -1;
     }
-    child_args_t args = {.cfg = cfg, .go_fd = go[0], .error_fd = errp[1]};
+    child_args_t args = {.cfg = cfg, .go_fd = go[0], .go_write_fd = go[1], .error_fd = errp[1]};
 
     /* The child runs on its own stack; clone() takes the top of it, since
      * stacks grow down on x86-64 and arm64. */

@@ -1,14 +1,11 @@
 # Tests
 
-- `test_*.c`: unit tests. Each file is a standalone program linked against
-  everything in `src/` except `main.c`. Use `assert`, and test error paths as
-  well as the normal case.
-- `integration.sh`: runs the built program and checks its output. It takes
-  the program path and, optionally, a command to run it under (for example
-  valgrind, which `make valgrind` passes).
+- `test_config.c`, `test_cgroup.c`: unit tests, no root needed. The cgroup test runs against a temporary directory standing in for `/sys/fs/cgroup`.
+- `probe/probe.c`: the program run inside the test containers. It is linked statically into `build/rootfs/bin/probe`; each command prints one fact it can observe.
+- `integration.sh`, `integration.py`: real containers, as root. They check namespaces, the root filesystem, `/proc`, the network, the memory, process, and CPU limits, error reports, and cleanup, and print a sample session.
 
 ```bash
-make test                 # all unit tests
-make test-one T=example   # only tests/test_example.c
-make integration-test     # tests/integration.sh
+make test                 # unit tests
+make test-one T=cgroup    # only tests/test_cgroup.c
+make integration-test     # uses sudo unless already root
 ```

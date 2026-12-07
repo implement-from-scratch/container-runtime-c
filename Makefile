@@ -4,14 +4,14 @@
 # tests, one program each), tests/integration.sh (optional end-to-end test).
 # Every repo uses the same target names; see `make help`.
 
-TARGET := app
+TARGET := mc
 
 CC ?= gcc
 # CFLAGS and LDFLAGS are for the user (make CFLAGS="-O0 -g"). Required flags
 # live in ALL_CFLAGS so that overriding CFLAGS does not drop them.
 CFLAGS ?= -O2
 LDFLAGS ?=
-ALL_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic -Iinclude \
+ALL_CFLAGS := -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pedantic -Iinclude \
 	$(CFLAGS)
 ALL_LDFLAGS := $(LDFLAGS)
 LIBS :=
@@ -30,7 +30,7 @@ MAIN_OBJ := $(BUILD_DIR)/main.o
 HEADERS := $(wildcard include/*.h src/*.h)
 TEST_SRCS := $(wildcard tests/test_*.c)
 TEST_BINS := $(TEST_SRCS:tests/%.c=$(BUILD_DIR)/%)
-FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c)
+FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c tests/*.h tests/probe/*.c)
 VALGRIND := valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 -q
 
 .PHONY: all build test test-one integration-test check docs-check format format-check lint sanitize \
@@ -57,13 +57,24 @@ test: $(TEST_BINS)
 	@set -e; for t in $(TEST_BINS); do echo "== $$t"; ./$$t; done
 	@echo "All unit tests passed."
 
-# Run one unit test: make test-one T=example
+# Run one unit test: make test-one T=cgroup
 test-one: $(BUILD_DIR)/test_$(T)
 	./$(BUILD_DIR)/test_$(T)
 
-integration-test: $(TARGET)
-	@if [ -x tests/integration.sh ]; then ./tests/integration.sh ./$(TARGET); \
-	else echo "No tests/integration.sh"; fi
+# The root filesystem the integration tests run containers in: one static
+# program and a few empty directories. Built without sanitizers (it runs
+# inside the container, where their runtime would have nothing to report to).
+ROOTFS := $(BUILD_DIR)/rootfs
+$(ROOTFS)/bin/probe: tests/probe/probe.c
+	@mkdir -p $(ROOTFS)/bin $(ROOTFS)/proc $(ROOTFS)/tmp $(ROOTFS)/etc
+	echo "minicontainer test root filesystem" > $(ROOTFS)/etc/release
+	$(CC) -static -O2 -Wall -Wextra -Werror -o $@ $<
+
+# Containers need root: use sudo unless already root.
+SUDO := $(if $(filter 0,$(shell id -u)),,sudo)
+
+integration-test: $(TARGET) $(ROOTFS)/bin/probe
+	$(SUDO) ./tests/integration.sh ./$(TARGET)
 
 check: format-check lint docs-check test integration-test
 
@@ -75,7 +86,7 @@ format-check:
 
 lint:
 	cppcheck --enable=warning,performance,portability --error-exitcode=1 --inline-suppr \
-		--suppress=missingIncludeSystem -D_POSIX_C_SOURCE=200809L -Iinclude src tests
+		--suppress=missingIncludeSystem -D_GNU_SOURCE -Iinclude src tests
 
 # Code quoted in docs/ must match the source (see the script for the rules).
 docs-check:
@@ -86,9 +97,9 @@ sanitize:
 	$(MAKE) SANITIZE=1 test integration-test
 
 # The integration script runs the program under the command given after it.
-valgrind: $(TEST_BINS) $(TARGET)
+valgrind: $(TEST_BINS) $(TARGET) $(ROOTFS)/bin/probe
 	@set -e; for t in $(TEST_BINS); do $(VALGRIND) ./$$t; done
-	@if [ -x tests/integration.sh ]; then ./tests/integration.sh ./$(TARGET) $(VALGRIND); fi
+	$(SUDO) ./tests/integration.sh ./$(TARGET) $(VALGRIND)
 
 coverage:
 	$(MAKE) clean
@@ -106,7 +117,7 @@ clean:
 DOCKER_IMAGE := ifs-$(TARGET)-dev
 docker-check:
 	docker build -t $(DOCKER_IMAGE) .
-	docker run --rm --cap-add=SYS_PTRACE -u "$$(id -u):$$(id -g)" -v "$(CURDIR)":/work \
+	docker run --rm --privileged -v "$(CURDIR)":/work \
 		$(DOCKER_IMAGE) sh -c 'make check && make sanitize'
 
 # Rust projects (Cargo.toml at the root)

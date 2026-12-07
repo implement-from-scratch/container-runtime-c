@@ -39,7 +39,7 @@ The command has its own host name, believes it is the first process on the machi
 
 ## What it takes
 
-`mc` is about 600 lines of C in four files:
+`mc` is about 700 lines of C in four files:
 
 | File | What it does |
 |------|--------------|

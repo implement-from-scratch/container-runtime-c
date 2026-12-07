@@ -1,6 +1,6 @@
 # container-runtime-c Documentation
 
-This guide builds `mc`, a container runtime in about 600 lines of C: it runs a command in new namespaces, behind `pivot_root`, under cgroup v2 limits on memory, processes, and CPU. Read the chapters in order; each one explains one part of the code and names the file it lives in.
+This guide builds `mc`, a container runtime in about 700 lines of C: it runs a command in new namespaces, behind `pivot_root`, under cgroup v2 limits on memory, processes, and CPU. Read the chapters in order; each one explains one part of the code and names the file it lives in.
 
 ## Part 1: Isolation
 

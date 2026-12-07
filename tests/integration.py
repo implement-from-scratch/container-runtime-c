@@ -134,6 +134,17 @@ check("every container's cgroup was removed",
       glob.glob("/sys/fs/cgroup/minicontainer/mc-*") == [],
       str(glob.glob("/sys/fs/cgroup/minicontainer/mc-*")))
 
+# A sample session, printed for the log (the docs quote it).
+print("--- sample session ---")
+for opts, args in [(("-h", "box"), ("hostname",)), ((), ("pid",)), ((), ("ls", "/")),
+                   ((), ("ls", "/proc")), ((), ("net",)), (("-m", "32M"), ("alloc", "200")),
+                   (("-m", "64M"), ("alloc", "16")), (("-p", "10"), ("forks", "50")),
+                   ((), ("spin", "2")), (("-c", "20"), ("spin", "2"))]:
+    rc, out, err = probe(*args, opts=opts)
+    print("$ mc run " + " ".join(opts + ("rootfs", "/bin/probe") + args))
+    print(out + err + f"(exit status {rc})")
+print("--- end of sample session ---")
+
 if failures:
     print(f"{len(failures)} integration test(s) failed.")
     sys.exit(1)

@@ -46,8 +46,8 @@ def mc(*args, user=None):
     return p.returncode, p.stdout, p.stderr
 
 
-def probe(*args, opts=()):
-    return mc(*opts, ROOTFS, "/bin/probe", *args)
+def probe(*args, opts=(), user=None):
+    return mc(*opts, ROOTFS, "/bin/probe", *args, user=user)
 
 
 # Inside Docker, the container's own cgroup holds processes, and cgroup v2

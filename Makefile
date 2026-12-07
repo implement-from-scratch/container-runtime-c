@@ -71,7 +71,7 @@ $(ROOTFS)/bin/probe: tests/probe/probe.c
 	$(CC) -static -O2 -Wall -Wextra -Werror -o $@ $<
 
 # Containers need root: use sudo unless already root.
-SUDO := $(if $(filter 0,$(shell id -u)),,sudo -E)
+SUDO := $(if $(filter 0,$(shell id -u)),,sudo)
 
 integration-test: $(TARGET) $(ROOTFS)/bin/probe
 	$(SUDO) ./tests/integration.sh ./$(TARGET)

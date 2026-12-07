@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 MC, ROOTFS = sys.argv[1], sys.argv[2]
 WRAPPER = sys.argv[3:]
@@ -208,6 +209,12 @@ check("with -i the container reaches the host through the bridge",
 rc, out, _ = probe("net", opts=("-i", "10.88.0.3"))
 check("with -i the container has lo and eth0, both up",
       sorted(out.splitlines()) == ["eth0 up", "lo up"], out)
+# The kernel tears a network namespace down in the background, so the
+# veth pair can outlive the container by a moment.
+for _ in range(50):
+    if not glob.glob("/sys/class/net/mcv*"):
+        break
+    time.sleep(0.1)
 check("the host's end of each veth pair is gone", glob.glob("/sys/class/net/mcv*") == [],
       str(glob.glob("/sys/class/net/mcv*")))
 

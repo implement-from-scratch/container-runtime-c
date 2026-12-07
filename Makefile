@@ -86,7 +86,7 @@ format-check:
 
 lint:
 	cppcheck --enable=warning,performance,portability --error-exitcode=1 --inline-suppr \
-		--suppress=missingIncludeSystem -D_GNU_SOURCE -Iinclude src tests
+		--suppress=missingIncludeSystem -D_GNU_SOURCE -D__x86_64__ -Iinclude src tests
 
 # Code quoted in docs/ must match the source (see the script for the rules).
 docs-check:

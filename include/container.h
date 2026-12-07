@@ -11,7 +11,7 @@ typedef struct {
     int status;           /* exit code, or the killing signal */
     long long oom_kills;  /* processes the kernel killed for exceeding memory.max */
     long long peak_bytes; /* highest memory use (memory.peak), -1 if unknown */
-    char error[256];      /* why the container could not start */
+    char error[768];      /* why the container could not start (room for a cgroup path) */
 } container_result_t;
 
 /*
